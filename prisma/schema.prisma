@@ -1,0 +1,224 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// SQLite stores these domain values as strings; validate them in the API layer.
+model User {
+  id             String   @id @default(cuid())
+  name           String
+  email          String   @unique
+  passwordHash   String
+  role           String   @default("CANDIDATE")
+  status         String   @default("ACTIVE")
+  sessionVersion Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  candidateProfile    CandidateProfile?
+  resumes             Resume[]
+  applications        Application[]              @relation("CandidateApplications")
+  createdJobs         Job[]                      @relation("JobCreator")
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  passwordResetTokens PasswordResetToken[]
+  statusChanges       ApplicationStatusHistory[] @relation("StatusChangeActor")
+  createdInterviews   Interview[]                @relation("InterviewCreator")
+}
+
+model CandidateProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  phone           String?
+  location        String?
+  education       String?
+  // SQLite has no scalar-list column; store JSON arrays as serialized text.
+  skills          String   @default("[]")
+  experienceYears Float?
+  headline        String?
+  summary         String?
+  currentCompany  String?
+  linkedinUrl     String?
+  githubUrl       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jobs Job[]
+}
+
+model Job {
+  id              String    @id @default(cuid())
+  title           String
+  description     String
+  requirements    String?
+  departmentId    String?
+  location        String
+  employmentType  String
+  experienceMin   Float?
+  educationReq    String?
+  // SQLite has no scalar-list column; store JSON arrays as serialized text.
+  requiredSkills  String    @default("[]")
+  preferredSkills String    @default("[]")
+  salaryMin       Float?
+  salaryMax       Float?
+  openings        Int       @default(1)
+  status          String    @default("DRAFT")
+  createdBy       String
+  publishedAt     DateTime?
+  closedAt        DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  creator      User          @relation("JobCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  department   Department?   @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  applications Application[]
+
+  @@index([status, publishedAt])
+  @@index([departmentId])
+  @@index([createdBy])
+  @@index([createdAt])
+}
+
+model Resume {
+  id            String   @id @default(cuid())
+  userId        String
+  fileName      String
+  filePath      String
+  fileSize      Int      @default(0)
+  extractedText String?
+  // Parsed resume fields are stored as a serialized JSON object.
+  parsedData    String?
+  parseStatus   String   @default("PENDING")
+  parseError    String?
+  isActive      Boolean  @default(true)
+  uploadedAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@index([userId, uploadedAt])
+  @@index([userId, isActive])
+}
+
+model Application {
+  id          String   @id @default(cuid())
+  candidateId String
+  jobId       String
+  resumeId    String?
+  status      String   @default("APPLIED")
+  matchScore  Float?
+  tfidfScore  Float?
+  skillScore  Float?
+  hrNotes     String?
+  appliedAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  candidate     User                       @relation("CandidateApplications", fields: [candidateId], references: [id], onDelete: Restrict)
+  job           Job                        @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  resume        Resume?                    @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  statusHistory ApplicationStatusHistory[]
+  interviews    Interview[]
+
+  @@index([candidateId, appliedAt])
+  @@index([jobId, status, appliedAt])
+  @@index([status, appliedAt])
+  @@index([resumeId])
+}
+
+model ApplicationStatusHistory {
+  id            String   @id @default(cuid())
+  applicationId String
+  fromStatus    String?
+  toStatus      String
+  actorId       String?
+  actorName     String
+  actorRole     String
+  note          String?
+  createdAt     DateTime @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  actor       User?       @relation("StatusChangeActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+  @@index([actorId])
+}
+
+model Interview {
+  id             String   @id @default(cuid())
+  applicationId  String
+  scheduledAt    DateTime
+  mode           String
+  locationOrLink String?
+  notes          String?
+  status         String   @default("SCHEDULED")
+  createdBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  creator     User?       @relation("InterviewCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, scheduledAt])
+  @@index([scheduledAt, status])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  actorName  String   @default("System")
+  actorRole  String   @default("SYSTEM")
+  entityType String
+  entityId   String?
+  details    String?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      String
+  link      String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
